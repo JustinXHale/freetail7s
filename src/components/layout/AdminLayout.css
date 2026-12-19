@@ -257,6 +257,54 @@
   font-size: 0.9rem;
 }
 
+.admin-email-toolbar,
+.admin-email-toolbar__selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.admin-email-toolbar {
+  margin-bottom: 0.75rem;
+}
+
+.admin-email-toolbar__selection {
+  color: var(--color-text-secondary);
+  font-size: 0.85rem;
+}
+
+.admin-email-notice {
+  margin-bottom: 0.75rem;
+}
+
+.admin-email-notice textarea {
+  margin-top: 0.5rem;
+}
+
+.admin-table .admin-table__selection {
+  width: 3rem;
+  padding: 0 0.25rem;
+  vertical-align: middle;
+}
+
+.admin-table__selection label {
+  display: grid;
+  place-items: center;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.admin-table__selection input {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+  color-scheme: dark;
+  accent-color: var(--color-brand-primary);
+  cursor: pointer;
+}
+
 .admin-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));

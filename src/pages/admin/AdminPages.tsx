@@ -9,7 +9,12 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { AdminAddTeamApplication } from '../../components/admin/AdminAddTeamApplication'
 import { AdminApplicationDetail } from '../../components/admin/AdminApplicationDetail'
 import { Button } from '../../components/ui/Button'
-import { Field, TextInput, TextSelect } from '../../components/ui/Field'
+import {
+  Field,
+  TextInput,
+  TextSelect,
+  TextTextarea,
+} from '../../components/ui/Field'
 import { useDemo } from '../../context/useDemo'
 import {
   useAdminMatches,
@@ -56,6 +61,22 @@ const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   accepted: 'Accepted',
   waitlisted: 'Waitlisted',
   declined: 'Declined',
+}
+
+type ApplicationTab = 'team' | 'referee'
+
+function collectApplicationEmails(
+  apps: (ApplicationDoc | RefereeApplicationDoc)[],
+): string[] {
+  const emails = new Map<string, string>()
+  for (const app of apps) {
+    const address = 'contactEmail' in app ? app.contactEmail : app.email
+    const email = typeof address === 'string' ? address.trim() : ''
+    if (email && !emails.has(email.toLowerCase())) {
+      emails.set(email.toLowerCase(), email)
+    }
+  }
+  return [...emails.values()]
 }
 
 const USER_ROLES: UserRole[] = ['admin', 'teamManager', 'referee', 'fan']
@@ -168,7 +189,7 @@ export function AdminApplicationsPage() {
     error: refError,
   } = useRefereeApplications()
   const divisions = useDivisions()
-  const [tab, setTab] = useState<'team' | 'referee'>('team')
+  const [tab, setTab] = useState<ApplicationTab>('team')
   const [selectedTeam, setSelectedTeam] = useState<ApplicationDoc | null>(null)
   const [selectedReferee, setSelectedReferee] =
     useState<RefereeApplicationDoc | null>(null)
@@ -184,6 +205,15 @@ export function AdminApplicationsPage() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [syncingAccepted, setSyncingAccepted] = useState(false)
+  const [emailSelection, setEmailSelection] = useState<
+    Record<ApplicationTab, Set<string>>
+  >(() => ({ team: new Set(), referee: new Set() }))
+  const [copyingEmails, setCopyingEmails] = useState(false)
+  const [emailCopyNotice, setEmailCopyNotice] = useState<{
+    tab: ApplicationTab
+    message: string
+    fallbackText?: string
+  } | null>(null)
 
   const openTeam = applications.find((a) => a.id === selectedTeam?.id) ?? null
   const openReferee =
@@ -225,6 +255,201 @@ export function AdminApplicationsPage() {
       )
     })
   }, [refereeApplications, refereeDivision, refereeQuery, refereeStatus])
+
+  const activeApplications =
+    tab === 'team' ? applications : refereeApplications
+  const visibleApplications =
+    tab === 'team' ? visibleTeamApplications : visibleRefereeApplications
+  const selectedIds = emailSelection[tab]
+  const selectedApplications = activeApplications.filter((app) =>
+    selectedIds.has(app.id),
+  )
+  const selectedVisibleCount = visibleApplications.filter((app) =>
+    selectedIds.has(app.id),
+  ).length
+  const hiddenSelectedCount = selectedApplications.length - selectedVisibleCount
+  const allVisibleSelected =
+    visibleApplications.length > 0 &&
+    selectedVisibleCount === visibleApplications.length
+  const visibleEmails = collectApplicationEmails(visibleApplications)
+  const selectedEmails = collectApplicationEmails(selectedApplications)
+  const allApplicantEmails = collectApplicationEmails([
+    ...applications,
+    ...refereeApplications,
+  ])
+  const activeApplicationsUnavailable =
+    tab === 'team' ? loading || !!error : refLoading || !!refError
+
+  function updateEmailSelection(ids: string[], checked: boolean) {
+    setEmailSelection((prev) => {
+      const next = new Set(prev[tab])
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return { ...prev, [tab]: next }
+    })
+    setEmailCopyNotice(null)
+  }
+
+  function clearEmailSelection() {
+    setEmailSelection((prev) => ({ ...prev, [tab]: new Set() }))
+    setEmailCopyNotice(null)
+  }
+
+  async function copyEmails(emails: string[]) {
+    const text = emails.join(', ')
+    setCopyingEmails(true)
+    setEmailCopyNotice(null)
+    try {
+      await navigator.clipboard.writeText(text)
+      setEmailCopyNotice({
+        tab,
+        message: `Copied ${emails.length} email ${emails.length === 1 ? 'address' : 'addresses'} to the clipboard.`,
+      })
+    } catch {
+      setEmailCopyNotice({
+        tab,
+        message:
+          'Clipboard access is unavailable. Select and copy the email addresses below.',
+        fallbackText: text,
+      })
+    } finally {
+      setCopyingEmails(false)
+    }
+  }
+
+  const emailControls = (
+    <>
+      <div className="admin-email-toolbar">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={
+            copyingEmails ||
+            activeApplicationsUnavailable ||
+            visibleEmails.length === 0
+          }
+          onClick={() => void copyEmails(visibleEmails)}
+        >
+          Copy{' '}
+          {visibleApplications.length === activeApplications.length
+            ? 'all'
+            : 'filtered'}{' '}
+          {tab} emails
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={
+            copyingEmails ||
+            activeApplicationsUnavailable ||
+            selectedEmails.length === 0
+          }
+          onClick={() => void copyEmails(selectedEmails)}
+        >
+          Copy selected emails ({selectedEmails.length})
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          disabled={
+            copyingEmails ||
+            loading ||
+            refLoading ||
+            !!error ||
+            !!refError ||
+            allApplicantEmails.length === 0
+          }
+          onClick={() => void copyEmails(allApplicantEmails)}
+        >
+          Copy all team &amp; referee emails
+        </Button>
+        <div className="admin-email-toolbar__selection">
+          <span aria-live="polite">
+            {selectedApplications.length} selected
+            {hiddenSelectedCount > 0
+              ? ` (${hiddenSelectedCount} hidden by filters)`
+              : ''}
+          </span>
+          {selectedApplications.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={clearEmailSelection}
+            >
+              Clear selection
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {emailCopyNotice?.tab === tab ? (
+        <div
+          className={`admin-notice admin-email-notice${emailCopyNotice.fallbackText ? ' admin-notice--error' : ''}`}
+          role={emailCopyNotice.fallbackText ? 'alert' : 'status'}
+        >
+          {emailCopyNotice.message}
+          {emailCopyNotice.fallbackText ? (
+            <TextTextarea
+              aria-label="Email addresses to copy"
+              value={emailCopyNotice.fallbackText}
+              readOnly
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  )
+
+  const selectAllEmailCheckbox = (
+    <th className="admin-table__selection" scope="col">
+      <label>
+        <input
+          type="checkbox"
+          aria-label={`Select all visible ${tab} applications`}
+          checked={allVisibleSelected}
+          disabled={visibleApplications.length === 0}
+          ref={(input) => {
+            if (input) {
+              input.indeterminate =
+                selectedVisibleCount > 0 && !allVisibleSelected
+            }
+          }}
+          onChange={(event) =>
+            updateEmailSelection(
+              visibleApplications.map((app) => app.id),
+              event.currentTarget.checked,
+            )
+          }
+        />
+      </label>
+    </th>
+  )
+
+  function emailSelectionCell(id: string, name: string) {
+    return (
+      <td
+        className="admin-table__selection"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <label>
+          <input
+            type="checkbox"
+            aria-label={`Select email for ${name}`}
+            checked={selectedIds.has(id)}
+            onChange={(event) =>
+              updateEmailSelection([id], event.currentTarget.checked)
+            }
+          />
+        </label>
+      </td>
+    )
+  }
 
   const awaitingReview = applications.filter(
     (app) => app.status === 'submitted' || app.status === 'reviewing',
@@ -444,14 +669,20 @@ export function AdminApplicationsPage() {
         <Button
           size="sm"
           variant={tab === 'team' ? 'primary' : 'secondary'}
-          onClick={() => setTab('team')}
+          onClick={() => {
+            setTab('team')
+            setEmailCopyNotice(null)
+          }}
         >
           Teams ({applications.length})
         </Button>
         <Button
           size="sm"
           variant={tab === 'referee' ? 'primary' : 'secondary'}
-          onClick={() => setTab('referee')}
+          onClick={() => {
+            setTab('referee')
+            setEmailCopyNotice(null)
+          }}
         >
           Referees ({refereeApplications.length})
         </Button>
@@ -562,16 +793,20 @@ export function AdminApplicationsPage() {
                 type="search"
                 value={teamQuery}
                 placeholder="Team, contact, email, city…"
-                onChange={(event) => setTeamQuery(event.target.value)}
+                onChange={(event) => {
+                  setTeamQuery(event.target.value)
+                  setEmailCopyNotice(null)
+                }}
               />
             </label>
             <label>
               <span>Status</span>
               <TextSelect
                 value={teamStatus}
-                onChange={(event) =>
+                onChange={(event) => {
                   setTeamStatus(event.target.value as ApplicationStatus | 'all')
-                }
+                  setEmailCopyNotice(null)
+                }}
               >
                 <option value="all">All statuses</option>
                 {APPLICATION_STATUSES.map((status) => (
@@ -585,9 +820,10 @@ export function AdminApplicationsPage() {
               <span>Division</span>
               <TextSelect
                 value={teamDivision}
-                onChange={(event) =>
+                onChange={(event) => {
                   setTeamDivision(event.target.value as DivisionCode | 'all')
-                }
+                  setEmailCopyNotice(null)
+                }}
               >
                 <option value="all">All divisions</option>
                 {divisions.map((division) => (
@@ -605,6 +841,7 @@ export function AdminApplicationsPage() {
                 setTeamQuery('')
                 setTeamStatus('all')
                 setTeamDivision('all')
+                setEmailCopyNotice(null)
               }}
             >
               Clear filters
@@ -615,10 +852,13 @@ export function AdminApplicationsPage() {
             Tap a row to read the full application.
           </p>
 
+          {emailControls}
+
           <div className="admin-table-wrap">
             <table className="admin-table">
             <thead>
               <tr>
+                {selectAllEmailCheckbox}
                 <th>Team</th>
                 <th>Division</th>
                 <th>Contact</th>
@@ -634,12 +874,19 @@ export function AdminApplicationsPage() {
                   tabIndex={0}
                   onClick={() => setSelectedTeam(app)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (
+                      e.target === e.currentTarget &&
+                      (e.key === 'Enter' || e.key === ' ')
+                    ) {
                       e.preventDefault()
                       setSelectedTeam(app)
                     }
                   }}
                 >
+                  {emailSelectionCell(
+                    app.id,
+                    `${app.teamName} (${app.divisionCode})`,
+                  )}
                   <td>
                     <strong>{app.teamName}</strong>
                     <div>{app.hometown}</div>
@@ -701,16 +948,20 @@ export function AdminApplicationsPage() {
                 type="search"
                 value={refereeQuery}
                 placeholder="Name, email, society…"
-                onChange={(event) => setRefereeQuery(event.target.value)}
+                onChange={(event) => {
+                  setRefereeQuery(event.target.value)
+                  setEmailCopyNotice(null)
+                }}
               />
             </label>
             <label>
               <span>Status</span>
               <TextSelect
                 value={refereeStatus}
-                onChange={(event) =>
+                onChange={(event) => {
                   setRefereeStatus(event.target.value as ApplicationStatus | 'all')
-                }
+                  setEmailCopyNotice(null)
+                }}
               >
                 <option value="all">All statuses</option>
                 {APPLICATION_STATUSES.map((status) => (
@@ -724,9 +975,10 @@ export function AdminApplicationsPage() {
               <span>Division</span>
               <TextSelect
                 value={refereeDivision}
-                onChange={(event) =>
+                onChange={(event) => {
                   setRefereeDivision(event.target.value as DivisionCode | 'all')
-                }
+                  setEmailCopyNotice(null)
+                }}
               >
                 <option value="all">All divisions</option>
                 {divisions.map((division) => (
@@ -744,6 +996,7 @@ export function AdminApplicationsPage() {
                 setRefereeQuery('')
                 setRefereeStatus('all')
                 setRefereeDivision('all')
+                setEmailCopyNotice(null)
               }}
             >
               Clear filters
@@ -753,10 +1006,12 @@ export function AdminApplicationsPage() {
             Showing {visibleRefereeApplications.length} of{' '}
             {refereeApplications.length}. Tap a row to read the full application.
           </p>
+          {emailControls}
           <div className="admin-table-wrap">
             <table className="admin-table">
             <thead>
               <tr>
+                {selectAllEmailCheckbox}
                 <th>Official</th>
                 <th>Positions</th>
                 <th>Sevens level</th>
@@ -773,12 +1028,16 @@ export function AdminApplicationsPage() {
                   tabIndex={0}
                   onClick={() => setSelectedReferee(app)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (
+                      e.target === e.currentTarget &&
+                      (e.key === 'Enter' || e.key === ' ')
+                    ) {
                       e.preventDefault()
                       setSelectedReferee(app)
                     }
                   }}
                 >
+                  {emailSelectionCell(app.id, `${app.firstName} ${app.lastName}`)}
                   <td>
                     <strong>
                       {app.firstName} {app.lastName}
